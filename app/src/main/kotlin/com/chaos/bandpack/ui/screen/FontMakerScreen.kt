@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chaos.bandpack.data.font.Charset
 import com.chaos.bandpack.data.font.FontSubset
+import com.chaos.bandpack.data.make.CoverMake
 import com.chaos.bandpack.data.make.FontMake
 import com.chaos.bandpack.data.make.PackMake
 import com.chaos.bandpack.data.pack.FontPackBuilder
@@ -71,6 +72,7 @@ import com.chaos.bandpack.ui.component.BandScreenContent
 import com.chaos.bandpack.ui.component.BandScreenFrame
 import com.chaos.bandpack.ui.component.ChipFlow
 import com.chaos.bandpack.ui.component.ContentColumn
+import com.chaos.bandpack.ui.component.CoverBlock
 import com.chaos.bandpack.ui.component.EmptyState
 import com.chaos.bandpack.ui.component.ExportPill
 import com.chaos.bandpack.ui.component.HintBar
@@ -141,6 +143,7 @@ fun FontMakerScreen(draft: FontDraft, autoUri: android.net.Uri? = null, onAutoCo
     var pack by draft::pack
     var savedAs by draft::savedAs
     var previewSp by draft::previewSp
+    val cover = draft.cover
 
     fun syncDefaults(l: String) {
         if (!nameTouched) packName = "字:$l"
@@ -181,6 +184,27 @@ fun FontMakerScreen(draft: FontDraft, autoUri: android.net.Uri? = null, onAutoCo
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) loadUri(uri)
+    }
+
+    // 自定义表盘封面: 选图后立刻编成 336x480 预览块，之后重打包直接用这一份
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                cover.busy = true
+                cover.err = null
+                val r = withContext(Dispatchers.IO) { runCatching { CoverMake.load(ctx, uri) } }
+                r.fold(
+                    onSuccess = { res ->
+                        cover.blob = res.blob
+                        cover.thumb = res.thumb
+                        cover.name = res.name
+                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    },
+                    onFailure = { e -> cover.err = e.message ?: "这张图片用不了" },
+                )
+                cover.busy = false
+            }
+        }
     }
 
     // 外面送进来的文件(分享/打开) —— 只消费一次
@@ -239,7 +263,7 @@ fun FontMakerScreen(draft: FontDraft, autoUri: android.net.Uri? = null, onAutoCo
     }
 
     // 参数齐了就实时打包: 导出前能看到最终包号与体积
-    LaunchedEffect(made, label, packName, title, pkgId) {
+    LaunchedEffect(made, label, packName, title, pkgId, cover.blob) {
         val m = made ?: run { pack = null; return@LaunchedEffect }
         if (label.isBlank() || packName.isBlank() || title.isBlank()) {
             pack = null
@@ -265,6 +289,7 @@ fun FontMakerScreen(draft: FontDraft, autoUri: android.net.Uri? = null, onAutoCo
                         pkgName = pkgId.ifBlank { null },
                         font = m.font,
                     ),
+                    cover = cover.blob,
                 )
             }.getOrElse {
                 err = it.message ?: it.toString()
@@ -351,6 +376,17 @@ fun FontMakerScreen(draft: FontDraft, autoUri: android.net.Uri? = null, onAutoCo
                             SectionHeader("预览", chaosIcon(ChaosIcon.FontSize))
                             PreviewBlock(made, busy, kind, title, previewSp, { previewSp = it }, err = err)
                         }
+
+                        SectionHeader("表盘封面", chaosIcon(ChaosIcon.Image))
+                        CoverBlock(
+                            blob = cover.blob,
+                            thumb = cover.thumb,
+                            name = cover.name,
+                            err = cover.err,
+                            busy = cover.busy,
+                            onPick = { if (!cover.busy) coverPicker.launch(arrayOf("image/*")) },
+                            onReset = { cover.clear() },
+                        )
 
                         SectionHeader("将写入的包", chaosIcon(ChaosIcon.SectionPack))
                         PackBlock(pack, savedAs)

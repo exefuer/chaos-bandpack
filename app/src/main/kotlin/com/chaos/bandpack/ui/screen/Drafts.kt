@@ -3,6 +3,7 @@ package com.chaos.bandpack.ui.screen
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import com.chaos.bandpack.data.font.Charset
 import com.chaos.bandpack.data.make.FontMake
 import com.chaos.bandpack.data.pack.FontPackBuilder
@@ -19,6 +20,22 @@ import com.chaos.bandpack.ui.theme.UiPrefs
  * 字段用 `by mutableStateOf`, 因此读写它们本身就是快照观察点; 界面侧用
  * `var x by draft::x` 直接转发, 不必把每个引用都改成 `draft.x`。
  */
+/** 表盘封面工作区：两条制作线各持有一份，互不影响。 */
+class CoverDraft {
+    var blob by mutableStateOf<ByteArray?>(null)
+    var thumb by mutableStateOf<ImageBitmap?>(null)
+    var name by mutableStateOf("")
+    var err by mutableStateOf<String?>(null)
+    var busy by mutableStateOf(false)
+
+    fun clear() {
+        blob = null
+        thumb = null
+        name = ""
+        err = null
+    }
+}
+
 class FontDraft {
     var srcBytes by mutableStateOf<ByteArray?>(null)
     var srcName by mutableStateOf("")
@@ -46,6 +63,8 @@ class FontDraft {
 
     /** 样张字号(sp): 是用户拧出来的偏好, 切标签页不该被重置 */
     var previewSp by mutableStateOf(UiPrefs.defaultPreviewSp)
+
+    val cover = CoverDraft()
 }
 
 class IconDraft {
@@ -63,4 +82,6 @@ class IconDraft {
     var toSave by mutableStateOf<ByteArray?>(null)
     var savedAs by mutableStateOf<String?>(null)
     var pendingStem by mutableStateOf<String?>(null)
+
+    val cover = CoverDraft()
 }

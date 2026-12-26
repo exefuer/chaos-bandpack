@@ -4,6 +4,8 @@ import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -70,7 +72,28 @@ object PreviewFactory {
         buttons: List<Pair<String, BtnStyle>>,
     ): ByteArray {
         val img = draw(assets, title, status, buttons)
-        val (indices, palette) = quantize(img)
+        return buildBlobFromBitmap(img)
+    }
+
+    /** 用户自定义封面：任意比例图片居中裁切成 336x480，套贴屏圆角后编成预览块。 */
+    class CustomCover(val blob: ByteArray, val preview: Bitmap)
+
+    fun customCover(bitmap: Bitmap): CustomCover {
+        require(bitmap.width > 0 && bitmap.height > 0) { "封面图片尺寸无效" }
+        val composed = composeCover(bitmap)
+        return CustomCover(buildBlobFromBitmap(composed), composed)
+    }
+
+    private fun buildBlobFromBitmap(bmp: Bitmap): ByteArray {
+        val px = IntArray(W * H)
+        bmp.getPixels(px, 0, W, 0, 0, W, H)
+        return buildBlobFromPixels(px)
+    }
+
+    /** 纯像素入口(JVM 单测可直接走这里)，与 [buildBlob] 共用同一套量化 / RLE / 校验。 */
+    internal fun buildBlobFromPixels(px: IntArray): ByteArray {
+        require(px.size == W * H) { "像素数量不符: ${px.size}" }
+        val (indices, palette) = quantize(px)
         val blob = encode(indices, palette)
         // roundtrip 自校验: 解码器镜像固件逻辑, 必须逐字节还原。
         // 解压出来是 **1024 调色板 + 索引区** 两段, 要跟 indices 比的是**后面那段索引**;
@@ -83,7 +106,33 @@ object PreviewFactory {
         return blob
     }
 
+    private fun composeCover(src: Bitmap): Bitmap {
+        val bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val page = rgb(PAGE[0], PAGE[1], PAGE[2])
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val path = Path().apply {
+            addRoundRect(RectF(0f, 0f, W.toFloat(), H.toFloat()), RADIUS, RADIUS, Path.Direction.CW)
+        }
+        c.save()
+        c.clipPath(path)
+        // 先铺不透明页底，再画图：PNG 透明区域不会在量化后变成杂色，圆角外仍是透明。
+        fill.color = page
+        c.drawRect(0f, 0f, W.toFloat(), H.toFloat(), fill)
+        val scale = maxOf(W.toFloat() / src.width, H.toFloat() / src.height)
+        val dw = src.width * scale
+        val dh = src.height * scale
+        val left = (W - dw) / 2f
+        val top = (H - dh) / 2f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        c.drawBitmap(src, null, RectF(left, top, left + dw, top + dh), paint)
+        c.restore()
+        return bmp
+    }
+
     // ===== 绘制(android.graphics, 自带抗锯齿) =====
+
+    private fun rgb(r: Int, g: Int, b: Int) = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
 
     private fun miSans(assets: AssetManager?): Typeface {
         cachedTypeface?.let { return it }
@@ -109,8 +158,6 @@ object PreviewFactory {
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = 1f
         }
-
-        fun rgb(r: Int, g: Int, b: Int) = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
 
         fun card(cx: Float, cy: Float, w: Float, h: Float, bg: Int, line: Int) {
             fill.color = bg
@@ -147,9 +194,7 @@ object PreviewFactory {
 
     private fun qkey(r: Int, g: Int, b: Int) = ((r shr 3) shl 12) or ((g shr 3) shl 6) or (b shr 3)
 
-    private fun quantize(bmp: Bitmap): Pair<ByteArray, List<IntArray>> {
-        val px = IntArray(W * H)
-        bmp.getPixels(px, 0, W, 0, 0, W, H)
+    private fun quantize(px: IntArray): Pair<ByteArray, List<IntArray>> {
         val visMin = 16
         val counts = HashMap<Int, Int>()
         val repr = HashMap<Int, IntArray>()
@@ -242,7 +287,7 @@ object PreviewFactory {
 
     // ===== 解码(镜像固件 0x0CA91EC4, roundtrip 自校验用) =====
 
-    private fun decodeBlock(blob: ByteArray): Triple<Int, Int, ByteArray> {
+    internal fun decodeBlock(blob: ByteArray): Triple<Int, Int, ByteArray> {
         require((blob[1].toInt() and 0xFF) == 0x04 && ((blob[1].toInt() shr 2) and 7) == 1) {
             "不是小米 RLE 压缩分支"
         }

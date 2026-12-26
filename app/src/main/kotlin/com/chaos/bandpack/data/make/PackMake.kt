@@ -22,13 +22,17 @@ object PackMake {
             cached ?: Assets.pack(ctx.applicationContext).also { cached = it }
         }
 
-    fun fontPack(ctx: Context, inputs: FontPackBuilder.Inputs): FontPackBuilder.Result =
-        FontPackBuilder.build(assets(ctx), inputs, PreviewFactory.fontBlob(ctx.assets, inputs.title))
+    /** [cover] 是用户自选封面编成的预览块；为 null 时按标题生成默认封面。 */
+    fun fontPack(ctx: Context, inputs: FontPackBuilder.Inputs, cover: ByteArray? = null): FontPackBuilder.Result =
+        FontPackBuilder.build(
+            assets(ctx), inputs,
+            cover ?: PreviewFactory.fontBlob(ctx.assets, inputs.title),
+        )
 
-    fun iconPack(ctx: Context, inputs: IconPackBuilder.Inputs): IconPackBuilder.Result =
+    fun iconPack(ctx: Context, inputs: IconPackBuilder.Inputs, cover: ByteArray? = null): IconPackBuilder.Result =
         IconPackBuilder.build(
             assets(ctx), inputs,
-            PreviewFactory.iconBlob(ctx.assets, inputs.title, inputs.short),
+            cover ?: PreviewFactory.iconBlob(ctx.assets, inputs.title, inputs.short),
         )
 
     /** 图标素材名 -> 已转换的图标(打包时直接取) */

@@ -58,6 +58,30 @@ class N67PackTest {
         assertEquals(40004,scaled.size);assertTrue(LvglIconCodec.decode(scaled).pixels.all { it==0xFF112233.toInt() })
         assertTrue(runCatching { IconConvert.convert(IntArray(4096),64,64) }.exceptionOrNull() is IconConvert.Blank)
     }
+    @Test fun customCoverPixelsEncode() {
+        val w = PreviewFactory.W; val h = PreviewFactory.H
+        val px = IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            if (x < 40 && y < 40) 0
+            else (0xFF shl 24) or ((0x20 + x % 200) shl 16) or ((0x40 + y % 180) shl 8) or 0x80
+        }
+        val blob = PreviewFactory.buildBlobFromPixels(px)
+        ShellBuilder.checkPreview(blob)
+        val (dw, dh, raw) = PreviewFactory.decodeBlock(blob)
+        assertEquals(w, dw); assertEquals(h, dh)
+        val idx = raw.copyOfRange(1024, raw.size)
+        assertEquals(0, idx[0].toInt())
+        assertNotEquals(0, idx[(h / 2) * w + w / 2].toInt())
+        assertTrue(runCatching { PreviewFactory.buildBlobFromPixels(IntArray(10)) }.isFailure)
+        val full = PreviewFactory.buildBlobFromPixels(IntArray(w * h) { 0xFF336699.toInt() })
+        val (_, _, fullRaw) = PreviewFactory.decodeBlock(full)
+        assertEquals(w * h + 1024, fullRaw.size)
+        assertNotEquals(0, fullRaw[1024].toInt())
+        val font = ByteArray(1024) { (it and 255).toByte() }; byteArrayOf(0, 1, 0, 0).copyInto(font)
+        val built = FontPackBuilder.build(assets(), FontPackBuilder.Inputs("封面","N67 cover","封面测试",null,font), blob)
+        assertArrayEquals(blob, ShellBuilder.parse(built.bytes).preview)
+    }
+
     @Test fun fontChunkTransportAndEscapedLabel() {
         val font=ByteArray(130001) { (it and 255).toByte() };byteArrayOf(0,1,0,0).copyInto(font)
         val out=FontPackBuilder.build(assets(),FontPackBuilder.Inputs("测试字体","N67 font","字体 \"测试\"",null,font),ShellBuilder.previewOf(golden(1)))

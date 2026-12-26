@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.chaos.bandpack.data.displayNameOf
 import com.chaos.bandpack.data.icon.IconConvert
 import com.chaos.bandpack.data.icon.IconSpec
+import com.chaos.bandpack.data.make.CoverMake
 import com.chaos.bandpack.data.make.IconMake
 import com.chaos.bandpack.data.make.PackMake
 import com.chaos.bandpack.data.pack.Cipk
@@ -78,6 +79,7 @@ import com.chaos.bandpack.data.pack.TitleText
 import com.chaos.bandpack.ui.LocalWidthClass
 import com.chaos.bandpack.ui.component.ExportPill
 import com.chaos.bandpack.ui.component.ChipFlow
+import com.chaos.bandpack.ui.component.CoverBlock
 import com.chaos.bandpack.ui.component.HintBar
 import com.chaos.bandpack.ui.component.LegendSwatch
 import com.chaos.bandpack.ui.component.MakerScaffold
@@ -132,6 +134,7 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
     var savedAs by draft::savedAs
     var pendingStem by draft::pendingStem
     var group by draft::group
+    val cover = draft.cover
 
     fun tell(text: String) {
         scope.launch { snackbar.showSnackbar(text) }
@@ -168,6 +171,27 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
         val stem = pendingStem
         pendingStem = null
         if (uri != null && stem != null) loadInto(stem, uri)
+    }
+
+    // 自定义表盘封面: 选图后立刻编成 336x480 预览块，之后重打包直接用这一份
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                cover.busy = true
+                cover.err = null
+                val r = withContext(Dispatchers.IO) { runCatching { CoverMake.load(ctx, uri) } }
+                r.fold(
+                    onSuccess = { res ->
+                        cover.blob = res.blob
+                        cover.thumb = res.thumb
+                        cover.name = res.name
+                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    },
+                    onFailure = { e -> cover.err = e.message ?: "这张图片用不了" },
+                )
+                cover.busy = false
+            }
+        }
     }
 
     /**
@@ -253,7 +277,7 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
     }
 
     // 参数变化就重打包(图标包很便宜), 导出前就能看到张数/体积/包号
-    LaunchedEffect(picked, short, packName, title, pkgId) {
+    LaunchedEffect(picked, short, packName, title, pkgId, cover.blob) {
         pack = null
         savedAs = null
         if (picked.isEmpty() || short.isBlank() || packName.isBlank() || title.isBlank()) {
@@ -276,6 +300,7 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                         pkgName = pkgId.ifBlank { null },
                         icons = IconSpec.export(picked),
                     ),
+                    cover = cover.blob,
                 )
             }.getOrElse {
                 tell(it.message ?: "打包失败")
@@ -464,6 +489,22 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                         packName, { nameTouched = true; packName = it.truncateBytes(ShellBuilder.NAME_MAX - 1) },
                         title, { titleTouched = true; title = it.take(24) },
                         pkgId, { v -> pkgId = v.filter { it.isDigit() }.take(12) },
+                    )
+                }
+            }
+
+            // ---- 表盘封面 ----
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    SectionHeader("表盘封面", chaosIcon(ChaosIcon.Image))
+                    CoverBlock(
+                        blob = cover.blob,
+                        thumb = cover.thumb,
+                        name = cover.name,
+                        err = cover.err,
+                        busy = cover.busy,
+                        onPick = { if (!cover.busy) coverPicker.launch(arrayOf("image/*")) },
+                        onReset = { cover.clear() },
                     )
                 }
             }

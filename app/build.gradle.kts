@@ -195,8 +195,8 @@ android {
         applicationId = "com.chaos.bandpack.n67"
         minSdk = 26          // 通知 + Compose + SAF 都够; 再低没有实际用户
         targetSdk = 36       // Android 16
-        versionCode = 8
-        versionName = "1.2.1-n67.5"
+        versionCode = 9
+        versionName = "1.2.1-n67.6"
     }
 
     buildFeatures {
