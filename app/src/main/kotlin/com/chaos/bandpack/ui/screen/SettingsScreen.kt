@@ -495,6 +495,11 @@ private fun AboutBlock(about: Assets.About?, shown: Boolean) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = tone.muted,
             )
+            Text(
+                "修改者：exefuer",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tone.muted,
+            )
             // 数字不再排成一串小票, 而是**两张并排的半宽卡** —— 参考图末排那种"裂成两半"
             // 的排法: 一行里放两个同级事实, 一眼扫完, 也不再是清一色的通栏块。
             val facts = buildList {
