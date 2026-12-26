@@ -491,7 +491,7 @@ private fun AboutBlock(about: Assets.About?, shown: Boolean) {
                 color = tone.onField,
             )
             Text(
-                "为小米手环 10 Pro（3.101.043）和 9 Pro（3.1.187）制作投递包；支持旧 BIN 编辑与 Chaos 工程。",
+                "为小米手环 9 Pro（固件 3.1.190）制作字体、桌面及系统图标投递包，共 83 个槽位。内置安装表盘仍为 v2.1（3.1.187），3.1.190 请使用 Chaos 2.2-alpha.81 安装器。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = tone.muted,
             )
@@ -500,7 +500,7 @@ private fun AboutBlock(about: Assets.About?, shown: Boolean) {
             val facts = buildList {
                 about?.let {
                     add(Triple(chaosIcon(ChaosIcon.Pin), it.mainPkg, "主包包号"))
-                    add(Triple(chaosIcon(ChaosIcon.Chip), "%.0f KB".format(it.koBytes / 1024.0), "内核模块"))
+                    add(Triple(chaosIcon(ChaosIcon.Chip), "%.0f KB".format(it.installerBytes / 1024.0), "原生安装包"))
                     add(Triple(chaosIcon(ChaosIcon.Tag), "%.0f KB".format(it.iconBytes / 1024.0), "应用图标"))
                     add(
                         Triple(
@@ -512,7 +512,7 @@ private fun AboutBlock(about: Assets.About?, shown: Boolean) {
                         ),
                     )
                 }
-                add(Triple(chaosIcon(ChaosIcon.Flask), "112 / 64", "图标画布"))
+                add(Triple(chaosIcon(ChaosIcon.Flask), "100 × 100", "图标画布"))
                 add(Triple(chaosIcon(ChaosIcon.Verified), BuildConfig.VERSION_NAME, "App 版本"))
             }
             facts.chunked(2).forEach { pair ->

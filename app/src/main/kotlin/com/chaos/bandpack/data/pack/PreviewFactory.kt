@@ -39,7 +39,7 @@ object PreviewFactory {
     const val H = 480
     private const val RADIUS = 48f          // 贴屏圆角: 从真实表盘容器逐像素拟合
     private const val MAGIC = 0x5AA521E0
-    private val PAGE = intArrayOf(0x1C, 0x1C, 0x1E)          // 页底 #1C1C1E
+    private val PAGE = intArrayOf(0xED, 0xF3, 0xF8)          // 页底 #1C1C1E
     private val BRAND_BLUE = intArrayOf(0x2A, 0x82, 0xE4)
     private val BRAND_YELLOW = intArrayOf(0xFF, 0xC3, 0x00)
 
@@ -135,25 +135,11 @@ object PreviewFactory {
         fill.color = rgb(PAGE[0], PAGE[1], PAGE[2])
         c.drawRoundRect(0f, 0f, W.toFloat(), H.toFloat(), RADIUS, RADIUS, fill)
 
-        // 标题(align CENTER, y_ofs=-170) + 状态卡片(y_ofs=-20) + 卡内状态文字
-        text(title, 168f, 240f - 170f, 40f, rgb(0xF2, 0xF2, 0xF2))
-        card(168f, 240f - 20f, 304f, 150f, rgb(0x2C, 0x2C, 0x2E), rgb(0x3C, 0x3C, 0x3E))
-        text(status, 168f, 240f - 20f, 22f, rgb(0xB3, 0xB3, 0xB3))
-
-        // 按钮: 单个 y=+110, 两个 y=+110/+186(与各自 Lua 的 align 一致)
-        val ys = if (buttons.size == 1) floatArrayOf(110f) else floatArrayOf(110f, 186f)
-        buttons.forEachIndexed { i, (btnText, style) ->
-            val yOfs = ys[i]
-            if (style == BtnStyle.PRIMARY) {
-                card(168f, 240f + yOfs, 304f, 64f, rgb(0x25, 0x63, 0xEB), rgb(0x25, 0x63, 0xEB))
-                text(btnText, 168f, 240f + yOfs, 24f, rgb(0xF2, 0xF2, 0xF2))
-            } else {  // danger: 页底与红按 15% 混, 红字
-                val red = intArrayOf(0xFF, 0x45, 0x3A)
-                val mix = IntArray(3) { j -> PAGE[j] + ((red[j] - PAGE[j]) * 0.15f).toInt() }
-                card(168f, 240f + yOfs, 304f, 64f, rgb(mix[0], mix[1], mix[2]), rgb(mix[0], mix[1], mix[2]))
-                text(btnText, 168f, 240f + yOfs, 24f, rgb(0xFF, 0x45, 0x3A))
-            }
-        }
+        text(title,168f,121f,30f,rgb(0x14,0x2B,0x42))
+        text("小米手环 9 Pro · 3.1.190",168f,193f,20f,rgb(0x5C,0x71,0x85))
+        text("导入后到 Chaos 选择启用",168f,228f,20f,rgb(0x5C,0x71,0x85))
+        card(168f,334f,304f,76f,rgb(0x23,0x76,0xD8),rgb(0x23,0x76,0xD8))
+        text("导入素材",168f,334f,22f,rgb(0xFF,0xFF,0xFF))
         return bmp
     }
 
@@ -178,7 +164,7 @@ object PreviewFactory {
             if (k !in repr) repr[k] = intArrayOf(r, g, b)
         }
         val colors = ArrayList<IntArray>()
-        counts.entries.sortedByDescending { it.value }.forEach { colors.add(repr[it.key]!!) }
+        counts.entries.sortedByDescending { it.value }.take(252).forEach { colors.add(repr[it.key]!!) }
         for (c in listOf(PAGE, BRAND_BLUE, BRAND_YELLOW))
             if (colors.none { it.contentEquals(c) }) colors.add(c)
         val palette = ArrayList<IntArray>()
@@ -194,7 +180,11 @@ object PreviewFactory {
             val r = (px[i] ushr 16) and 0xFF
             val g = (px[i] ushr 8) and 0xFF
             val b = px[i] and 0xFF
-            indices[i] = palIndex[qkey(r, g, b)]!!.toByte()
+            val key=qkey(r,g,b)
+            val index=palIndex.getOrPut(key) {
+                colors.indices.minBy { j -> val color=colors[j]; (r-color[0])*(r-color[0])+(g-color[1])*(g-color[1])+(b-color[2])*(b-color[2]) } + 1
+            }
+            indices[i] = index.toByte()
         }
         return indices to palette
     }

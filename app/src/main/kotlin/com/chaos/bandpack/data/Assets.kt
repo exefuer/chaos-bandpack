@@ -13,21 +13,9 @@ object Assets {
 
     private const val DIR = "pack"
 
-    /**
-     * 9 Pro 移植版这一号的版本号。设备侧产物换了就得跟着改: 导出文件名与界面提示
-     * 都取这里, 之前三处各写一遍 v2.1, 换版时漏了一处就会让用户拿到名字对不上的主包。
-     */
-    const val NINE_BUILD = "作者配套版"
-    val NINE_INSTALLER_NAME = "Chaos-9Pro-3.1.187-author-bundle.bin"
-    val NINE_HINT = "先安装 9 Pro Chaos $NINE_BUILD；投递包导入到空槽位。仅适配 3.1.187，尚无真机验证。"
-
-    fun nineImporter(context: Context): String = context.assets.open("pack_n67/importer.lua.in").use { it.readBytes().toString(Charsets.UTF_8) }
-    fun nineInstaller(context: Context): ByteArray = context.assets.open("pack_n67/installer.bin").use { it.readBytes() }
-    fun iconLua(context: Context): String = context.assets.open("$DIR/icon_pack.lua").use { it.readBytes().toString(Charsets.UTF_8) }
-
     fun pack(context: Context): PackAssets = context.assets.let { a ->
         PackAssets(
-            ko = a.open("$DIR/chaos_sup.ko").use { it.readBytes() },
+            installer = a.open("$DIR/chaos-installer.bin").use { it.readBytes() },
             iconBin = a.open("$DIR/chaos_icon.bin").use { it.readBytes() },
             fontLua = a.open("$DIR/font_pack.lua").use { String(it.readBytes(), Charsets.UTF_8) },
             iconLua = a.open("$DIR/icon_pack.lua").use { String(it.readBytes(), Charsets.UTF_8) },
@@ -58,7 +46,7 @@ object Assets {
      */
     class About(
         val mainPkg: String,
-        val koBytes: Int,
+        val installerBytes: Int,
         val iconBytes: Int,
         val stockIcons: Int,
     )
@@ -68,7 +56,7 @@ object Assets {
         val names = stockIconNames(context)
         About(
             mainPkg = ShellWriter.MAIN_PKG,
-            koBytes = a.open("$DIR/chaos_sup.ko").use { it.readBytes().size },
+            installerBytes = a.open("$DIR/chaos-installer.bin").use { it.readBytes().size },
             iconBytes = a.open("$DIR/chaos_icon.bin").use { it.readBytes().size },
             stockIcons = IconSpec.SLOTS.count { slot -> IconSpec.previewStems(slot.stem).any { "$it.png" in names } },
         )

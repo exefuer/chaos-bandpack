@@ -65,21 +65,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.chaos.bandpack.data.Assets
 import com.chaos.bandpack.data.displayNameOf
 import com.chaos.bandpack.data.icon.IconConvert
-import com.chaos.bandpack.data.DeviceTarget
-import com.chaos.bandpack.ui.LocalDeviceTarget
-import com.chaos.bandpack.ui.LocalWorkspace
-import com.chaos.bandpack.ui.component.DeviceSheet
-import com.chaos.bandpack.data.icon.PortableIcons
-import com.chaos.bandpack.data.icon.AnimatedIcons
-import com.chaos.bandpack.data.icon.Dgf1
-import com.chaos.bandpack.data.icon.IconInputNames
-import com.chaos.bandpack.ui.component.AnimatedIconDialog
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import com.chaos.bandpack.data.icon.IconSpec
 import com.chaos.bandpack.data.make.IconMake
 import com.chaos.bandpack.data.make.PackMake
@@ -117,21 +104,16 @@ import com.chaos.bandpack.ui.theme.chaosIcon
  * 规则(与手环侧一致): **空槽不进包** —— 手环上继续用系统原图标, 界面上把原图标调暗显示当参照。
  * 取向: 少文字多控件 —— 顶部用"已选进度条 + 两格图例"说明状态,
  * 清空走图标按钮, 产出统计走 [StatChip]; 可点元素的标签一律保留。
- * 交互: 点槽位选图, 已选格右上角小叉清空; 主动作是内容流末尾那条填充胶囊 [ExportPill]
- * (不浮在角上, 免得滚动时压住格子标签); 顶栏那行设备说明本身就是切换入口;
+ * 交互: 点槽位选图, 已选格右上角小叉清空; 主动作是右下角的扩展 FAB(底栏给了导航栏);
  * 瞬时反馈走 Snackbar。工作区 [IconDraft] 由外壳记住, 切走再切回来已选的图还在。
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoConsumed: () -> Unit = {}) {
     val ctx = LocalContext.current
-    val device = LocalDeviceTarget.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val workspace = LocalWorkspace.current
-    var choosingDevice by remember { mutableStateOf(false) }
-    var previewAnimation by remember { mutableStateOf<ByteArray?>(null) }
     val width = LocalWidthClass.current
 
     // 转发到工作区: 这一页是底部导航栏的同级标签页, 切走再回来不能丢已选的图
@@ -150,11 +132,6 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
     var savedAs by draft::savedAs
     var pendingStem by draft::pendingStem
     var group by draft::group
-    val slots = IconSpec.all(device)
-    val chosen = picked.keys.count { IconSpec.stemOf(it, device) != null }
-    val omitted = PortableIcons.omitted(picked, device)
-    val animatedCount = picked.keys.count(AnimatedIcons::isAnimationKey)
-    LaunchedEffect(device) { if (IconSpec.slots(group, device).isEmpty()) group = IconSpec.Group.DESKTOP }
 
     fun tell(text: String) {
         scope.launch { snackbar.showSnackbar(text) }
@@ -163,19 +140,16 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
     fun loadInto(stem: String, uri: android.net.Uri) {
         scope.launch {
             busy = true
-            val r = try {
-                withContext(Dispatchers.Default) {
-                    runCatching { IconMake.convert(ctx, uri, requireNotNull(IconSpec.stemOf(stem, device)), picked[stem]) }
-                }
-            } finally { busy = false }
+            val r = withContext(Dispatchers.Default) {
+                runCatching { IconMake.convert(ctx, uri, requireNotNull(IconSpec.stemOf(stem))) }
+            }
+            busy = false
             r.fold(
                 onSuccess = { res ->
-                    picked = AnimatedIcons.withoutSlot(picked, stem) + (stem to res.bytes) +
-                        (res.animation?.let { mapOf(AnimatedIcons.key(stem) to it) } ?: emptyMap())
+                    picked = picked + (stem to res.bytes)
                     haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    val label = IconSpec.stemOf(stem, device)?.label ?: stem
-                    tell(if (res.animation != null) "「$label」已导入 ${res.frames} 帧动画和静态封面"
-                        else "「$label」已设为静态图标，保留透明度")
+                    val label = IconSpec.stemOf(stem)?.label ?: stem
+                    tell("「$label」已处理：内容占比 %.0f%%".format(res.report.coverage * 100))
                 },
                 onFailure = { e ->
                     tell(
@@ -211,16 +185,30 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
         if (uris.isEmpty()) return
         scope.launch {
             busy = true
-            val res = try { withContext(Dispatchers.IO) {
-                IconMake.importMany(ctx, uris, device, picked)
-            } } finally { busy = false }
+            val res = withContext(Dispatchers.IO) {
+                val next = picked.toMutableMap()
+                var ok = 0
+                var unmatched = 0
+                val bad = mutableListOf<String>()
+                val names = uris.map { it to stemForName(ctx, it) }
+                val duplicates = IconSpec.duplicateStems(names.map { it.second })
+                for ((u, name) in names) {
+                    val stem = name ?: run { unmatched++; continue }
+                    if (stem in duplicates) { bad += "重名: ${IconSpec.stemOf(stem)?.label}"; continue }
+                    runCatching { IconMake.convert(ctx, u, requireNotNull(IconSpec.stemOf(stem))) }
+                        .onSuccess { next[stem] = it.bytes; ok++ }
+                        .onFailure { bad += (IconSpec.stemOf(stem)?.label ?: stem) }
+                }
+                BatchImport(next, ok, unmatched, bad)
+            }
             picked = res.picked
+            busy = false
             if (res.ok > 0) haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
             tell(
                 buildString {
-                    append("导入 ${res.ok} 个槽位")
+                    append("导入 ${res.ok} 张")
                     if (res.unmatched > 0) append("，${res.unmatched} 张文件名对不上")
-                    if (res.bad.isNotEmpty()) append("，${res.bad.size} 组未导入：${res.bad.take(3).joinToString()}")
+                    if (res.bad.isNotEmpty()) append("，${res.bad.size} 张重名或不合适：${res.bad.take(3).joinToString()}")
                 },
             )
         }
@@ -236,7 +224,7 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
         // 同字体页: 字节挂在中转站上, 去开系统保存界面那一段 Activity 允许被重建。
         // 取不到就明说, 不许静默 return —— 那种失败在界面上表现为"点了导出没反应"。
         val pend = ExportPending.take()
-        val suggested = pend?.name ?: "chaos-iconpack-${device.id}-$short.bin"
+        val suggested = pend?.name ?: "chaos-iconpack-$short.bin"
         val data = pend?.bytes ?: toSave
         if (uri == null || data == null) {
             tell("没有待写的包，请回到这一页再点一次导出")
@@ -259,13 +247,13 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
     // 外面分享进来的图片: 放进第一个空格。用完让上层清掉 URI, 免得在另一页被重复消费
     LaunchedEffect(autoUri) {
         val u = autoUri ?: return@LaunchedEffect
-        val stem = IconSpec.slots(group, device).firstOrNull { !picked.containsKey(it.stem) }?.stem
+        val stem = IconSpec.slots(group).firstOrNull { !picked.containsKey(it.stem) }?.stem
         if (stem != null) loadInto(stem, u)
         onAutoConsumed()
     }
 
     // 参数变化就重打包(图标包很便宜), 导出前就能看到张数/体积/包号
-    LaunchedEffect(picked, short, packName, title, pkgId, device) {
+    LaunchedEffect(picked, short, packName, title, pkgId) {
         pack = null
         savedAs = null
         if (picked.isEmpty() || short.isBlank() || packName.isBlank() || title.isBlank()) {
@@ -286,9 +274,8 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                         packName = packName,
                         title = title,
                         pkgName = pkgId.ifBlank { null },
-                        icons = PortableIcons.forTarget(picked, device).icons,
+                        icons = IconSpec.export(picked),
                     ),
-                    device = device,
                 )
             }.getOrElse {
                 tell(it.message ?: "打包失败")
@@ -299,10 +286,8 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
 
     MakerScaffold(
         title = "图标投递表盘",
-        kicker = "${device.label} · ${device.firmware}",
+        kicker = "系统美化",
         snackbar = snackbar,
-        onDeviceClick = if (workspace != null) ({ choosingDevice = true }) else null,
-        deviceEnabled = !busy,
     ) { padding, bar ->
         // 整页一次淡入上移。按分节挂会漏掉懒加载的那些节, 见 enterPageT 的注释。
         val pageT = enterPageT()
@@ -330,7 +315,7 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "已选 $chosen / ${slots.size}",
+                                "已选 ${picked.size} / ${IconSpec.SLOTS.size}",
                                 style = MaterialTheme.typography.titleLarge.tabular(),
                                 fontWeight = FontWeight.Bold,
                                 color = tone.onField,
@@ -348,7 +333,7 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                                 )
                             } else {
                                 LinearProgressIndicator(
-                                    progress = { chosen / slots.size.toFloat() },
+                                    progress = { picked.size / IconSpec.SLOTS.size.toFloat() },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(6.dp)
@@ -364,7 +349,7 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(tone.capsule)
-                                .clickable(enabled = !busy) { batchPicker.launch(arrayOf("image/*", "application/octet-stream")) }
+                                .clickable(enabled = !busy) { batchPicker.launch(arrayOf("image/*")) }
                                 .padding(horizontal = Spacing.m, vertical = Spacing.s),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -391,7 +376,7 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 scope.launch {
                                     val r = snackbar.showSnackbar(
-                                        message = "已清空 ${backup.keys.count { !AnimatedIcons.isAnimationKey(it) }} 个槽位及其动画",
+                                        message = "已清空 ${backup.size} 张",
                                         actionLabel = "撤销",
                                     )
                                     if (r == SnackbarResult.ActionPerformed) picked = backup
@@ -416,8 +401,7 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                     // 空槽里那张图不是本应用画的: 它是手环原本的图标, 从固件资源包里解出来的。
                     // 出处写在图例下面一句话说清, 免得被当成自有素材(授权限制见开源许可页)。
                     Text(
-                        if (device == DeviceTarget.TEN_PRO) "桌面支持 PNG、GIF 和原生 BIN；同名 GIF 可搭配一张自定义封面。动画需升级手环端 Chaos 模块。"
-                        else "9 Pro 仅导出静态图标；工程中的 10 Pro 动画会保留。",
+                        "空槽保留系统图标。批量导入按英文槽位或应用中文名精确匹配。",
                         style = MaterialTheme.typography.labelSmall,
                         color = tone.muted,
                         modifier = Modifier.padding(top = Spacing.s),
@@ -427,8 +411,8 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
 
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                        IconSpec.Group.entries.filter { IconSpec.slots(it, device).isNotEmpty() }.forEach { entry ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                        IconSpec.Group.entries.filter { IconSpec.slots(it).isNotEmpty() }.forEach { entry ->
                             FilterChip(
                                 selected = group == entry,
                                 onClick = { group = entry },
@@ -437,37 +421,30 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                         }
                     }
                     Text(
-                        if (group == IconSpec.Group.DESKTOP) {
-                            if (device == DeviceTarget.TEN_PRO) "新图片 96 × 96 · GIF 支持 1–256 帧 · 旧原生 BIN 保留原尺寸"
-                            else "100 × 100 · 9 Pro 桌面素材"
-                        }
-                        else if (group == IconSpec.Group.NATIVE) "仅导入原生 BIN · 保留资源尺寸 · 文件名须与设备映射一致"
-                        else "静态素材 · 保留透明边缘" + if (group == IconSpec.Group.CONTROL) " · 勿扰共用一张图" else "",
+                        if (group == IconSpec.Group.DESKTOP) "100 × 100 · N67 的 29 个桌面应用"
+                        else "按 9 Pro 原资源尺寸导出 · 支持透明背景",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            items(IconSpec.slots(group, device), key = { it.stem }) { slot ->
+            items(IconSpec.slots(group), key = { it.stem }) { slot ->
                 SlotCell(
                     label = slot.label,
                     selected = picked[slot.stem],
-                    stock = if (picked.containsKey(slot.stem) || device == DeviceTarget.NINE_PRO) null else IconMake.stockIcon(ctx, slot.stem),
+                    stock = if (picked.containsKey(slot.stem)) null else IconMake.stockIcon(ctx, slot.stem),
                     group = slot.group,
-                    animation = if (device == DeviceTarget.TEN_PRO) picked[AnimatedIcons.key(slot.stem)] else null,
-                    onPreview = { previewAnimation = picked[AnimatedIcons.key(slot.stem)] },
                     onClick = {
                         if (!busy) {
                             pendingStem = slot.stem
-                            picker.launch(if (slot.group == IconSpec.Group.NATIVE) arrayOf("application/octet-stream")
-                                else arrayOf("image/*", "application/octet-stream"))
+                            picker.launch(arrayOf("image/*"))
                         }
                     },
                     onClear = {
                         if (!busy) {
                             pack = null
-                            picked = AnimatedIcons.withoutSlot(picked, slot.stem)
+                            picked = picked - slot.stem
                             tell("「${slot.label}」已清空，将使用系统原图标")
                         }
                     },
@@ -480,13 +457,11 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                     SectionHeader("表盘参数", chaosIcon(ChaosIcon.SectionParams))
                     ParamsBlock(
                         short, { v ->
-                            short = v.filter { c -> if (device == DeviceTarget.TEN_PRO)
-                                c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-'
-                                else c.code in 0x21..0x7E }.take(12)
+                            short = v.filter { c -> c.code in 0x21..0x7E }.take(12)
                             if (!nameTouched) packName = "图标:$short"
                             if (!titleTouched) title = "图标投递 $short"
                         },
-                        packName, { nameTouched = true; packName = it.truncateBytes(if (device == DeviceTarget.TEN_PRO) IconPackBuilder.DISPLAY_BYTES else ShellBuilder.NAME_MAX - 1) },
+                        packName, { nameTouched = true; packName = it.truncateBytes(ShellBuilder.NAME_MAX - 1) },
                         title, { titleTouched = true; title = it.take(24) },
                         pkgId, { v -> pkgId = v.filter { it.isDigit() }.take(12) },
                     )
@@ -497,16 +472,6 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     SectionHeader("将写入的包", chaosIcon(ChaosIcon.SectionPack))
-                    if (omitted.isNotEmpty()) {
-                        Text("${device.label} 不支持以下素材，本次不导出，工程仍保留：" + omitted.joinToString { PortableIcons.label(it) },
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(Spacing.m))
-                    }
-                    if (device == DeviceTarget.NINE_PRO) Text(Assets.NINE_HINT,
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (device == DeviceTarget.TEN_PRO && animatedCount > 0) Text(
-                        "配套新版 Chaos 才能播放动画；旧版仅使用封面。覆盖同名包前请先切回系统原图标，投递完成后重新选择该包。",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val p = pack
                     if (p == null) {
                         Text(
@@ -517,9 +482,8 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                     } else {
                         ChipFlow {
                             StatChip(chaosIcon(ChaosIcon.Pin), p.pkgName, "表盘 ID")
-                            StatChip(chaosIcon(ChaosIcon.Grid), "$chosen", "已选槽位")
+                            StatChip(chaosIcon(ChaosIcon.Grid), "${picked.size}", "已选槽位")
                             StatChip(chaosIcon(ChaosIcon.Image), "${p.iconCount}", "入包文件")
-                            if (device == DeviceTarget.TEN_PRO) StatChip(chaosIcon(ChaosIcon.Image), "$animatedCount", "动态图标")
                             StatChip(
                                 chaosIcon(ChaosIcon.Size),
                                 "%.2f MB".format(p.bytes.size / 1048576.0),
@@ -527,7 +491,7 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                             )
                             StatChip(
                                 chaosIcon(ChaosIcon.Dashboard),
-                                "${slots.size - chosen}",
+                                "${IconSpec.SLOTS.size - picked.size}",
                                 "保持原图",
                                 container = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 content = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -546,15 +510,15 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
                         enabled = pp != null,
                         busy = busy,
                         label = if (pp == null) "导出 .bin"
-                        else "导出 ${device.label} · $chosen 槽",
-                        hint = exportBlockReason(picked, busy, short, packName, title, pkgId, pp, device),
+                        else "导出 · ${picked.size} 槽",
+                        hint = exportBlockReason(picked, busy, short, packName, title, pkgId, pp),
                         // 尾随 lambda 会绑到最后那个参数(这里是 modifier), onClick 必须显式写
                         onClick = {
                             val r = pp ?: return@ExportPill
-                            ExportPending.put(r.bytes, "chaos-iconpack-${device.id}-$short.bin")
+                            ExportPending.put(r.bytes, "chaos-iconpack-$short.bin")
                             toSave = r.bytes
                             savedAs = null
-                            runCatching { exporter.launch("chaos-iconpack-${device.id}-$short.bin") }
+                            runCatching { exporter.launch("chaos-iconpack-$short.bin") }
                                 .onFailure { tell("打不开保存界面：${it.message}") }
                         },
                     )
@@ -563,16 +527,6 @@ fun IconMakerScreen(draft: IconDraft, autoUri: android.net.Uri? = null, onAutoCo
             }
         }
     }
-
-    DeviceSheet(
-        visible = choosingDevice,
-        current = device,
-        enabled = !busy,
-        picked = picked.keys,
-        onSelect = { workspace?.selectDevice(it) },
-        onDismiss = { choosingDevice = false },
-    )
-    previewAnimation?.let { bytes -> AnimatedIconDialog(bytes) { previewAnimation = null } }
 }
 
 /**
@@ -588,8 +542,6 @@ private fun SlotCell(
     selected: ByteArray?,
     stock: ImageBitmap?,
     group: IconSpec.Group,
-    animation: ByteArray?,
-    onPreview: () -> Unit,
     onClick: () -> Unit,
     onClear: () -> Unit,
 ) {
@@ -667,9 +619,6 @@ private fun SlotCell(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
-        if (animation != null) TextButton(onClick = onPreview, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-            Text("动态 · ${Dgf1.u16(animation, 8)} 帧", style = MaterialTheme.typography.labelSmall)
-        }
     }
 }
 
@@ -713,7 +662,6 @@ private fun ParamsBlock(
     pkgId: String,
     onPkgId: (String) -> Unit,
 ) {
-    val device = LocalDeviceTarget.current
     Column(
         modifier = Modifier.widthIn(max = Spacing.contentMaxWidth),
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
@@ -722,7 +670,7 @@ private fun ParamsBlock(
             value = short,
             onValueChange = onShort,
             label = { Text("短名") },
-            supportingText = { Text(if (device == DeviceTarget.TEN_PRO) "字母、数字、_、- · ${short.length}/12" else "${short.length}/12") },
+            supportingText = { Text("${short.length}/12") },
             singleLine = true,
             shape = MaterialTheme.shapes.medium,
             modifier = Modifier.fillMaxWidth(),
@@ -762,7 +710,6 @@ private fun ParamsBlock(
                 Text(
                     if (pkgId.isBlank()) "12 位数字，留空则按内容推导"
                     else if (pkgId.length != 12) "${pkgId.length}/12"
-                    else if (device == DeviceTarget.NINE_PRO) "已固定；9 Pro 写入空槽，同名包须另取短名"
                     else "已固定，重投覆盖旧包",
                 )
             },
@@ -776,6 +723,13 @@ private fun ParamsBlock(
 }
 
 /** [loadMany] 的结果: 新的一批图 + 三种去向的计数与名单 */
+private class BatchImport(
+    val picked: Map<String, ByteArray>,
+    val ok: Int,
+    val unmatched: Int,
+    /** 认出了槽位但图不合适的那几张的**中文名**, 报给用户看 */
+    val bad: List<String>,
+)
 
 /**
  * 把选中的文件名对到一个槽位上, 对不上返回 null。
@@ -783,15 +737,17 @@ private fun ParamsBlock(
  * 只认两种: 英文槽位名(不分大小写) 或 中文显示名。两种都是**精确**匹配 ——
  * 这里不做模糊匹配: 猜错会把图塞进用户没想改的槽位, 而他未必立刻发现。
  */
-private fun stemForName(ctx: android.content.Context, uri: android.net.Uri, device: DeviceTarget): String? =
-    displayNameOf(ctx, uri)?.let { stemForFileName(it, device) }
+private fun stemForName(ctx: android.content.Context, uri: android.net.Uri): String? =
+    displayNameOf(ctx, uri)?.let { stemForFileName(it) }
 
 /**
  * 文件名 -> 槽位名。抽成**纯函数**是为了能上 JVM 单测: 拿到 Context 的那半截
  * (查 DISPLAY_NAME) 没法在单测里跑, 而"名字怎么算对得上"恰恰是最容易写错的地方。
  */
-internal fun stemForFileName(fileName: String, device: DeviceTarget = DeviceTarget.TEN_PRO): String? {
-    return IconInputNames.match(fileName, device)?.first
+internal fun stemForFileName(fileName: String): String? {
+    val base = fileName.substringBeforeLast('.').trim()
+    if (base.isEmpty()) return null
+    return IconSpec.matchName(base)?.stem
 }
 
 /**
@@ -806,16 +762,15 @@ private fun exportBlockReason(
     title: String,
     pkgId: String,
     pack: IconPackBuilder.Result?,
-    device: DeviceTarget = DeviceTarget.TEN_PRO,
 ): String? {
-    val shortBytes = short.toByteArray(Charsets.UTF_8).size
+    val shortBytes = short.toByteArray(Charsets.US_ASCII).size
     return when {
         picked.isEmpty() -> "至少往一个槽位里放一张图标"
         busy -> null
         short.isBlank() -> "包短名是空的"
         shortBytes > IconPackBuilder.SHORT_BYTES ->
             "包短名 $shortBytes 字节，上限 ${IconPackBuilder.SHORT_BYTES}"
-        device == DeviceTarget.TEN_PRO && !IconPackBuilder.validShort(short) -> "包短名只能用 ASCII 字母、数字、下划线或连字符"
+        short.any { it.code <= 0x20 || it.code >= 0x7F } -> "包短名只能用可打印 ASCII，不支持中文"
         packName.isBlank() -> "表盘名称是空的"
         title.isBlank() -> "标题文字是空的"
         pkgId.isNotBlank() && pkgId.length != 12 ->

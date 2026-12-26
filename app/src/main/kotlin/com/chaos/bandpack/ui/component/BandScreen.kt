@@ -23,7 +23,7 @@ import com.chaos.bandpack.ui.theme.ChaosPalette
  * 表体走 `surfaceContainer`(是 App 里的一个物体, 该跟着主题), 屏幕走纯黑
  * (见 [ChaosPalette.SCREEN_BLACK]: OLED 黑底不随深浅色模式变, 跟着变反而不像那块屏)。
  *
- * 比例按小米手环 10 Pro 那条长圆角屏近似, 是**示意**不是像素级还原 ——
+ * 比例按小米手环 9 Pro 那条长圆角屏近似, 是**示意**不是像素级还原 ——
  * 目的是让人看清字在屏上有多大、图标排下来是什么密度。
  */
 @Composable

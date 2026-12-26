@@ -1,5 +1,5 @@
 [versions]
-agp = "9.4.1"
+agp = "9.1.1"
 kotlin = "2.4.20"
 composeBom = "2026.09.00"
 # material3 单独钉版本: 稳定版 1.4.0 把 Expressive 入口(MaterialExpressiveTheme /

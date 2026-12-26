@@ -28,9 +28,9 @@ object ShellWriter {
      * 主包字节, 所以退成常量 —— 换来的是构建期校验: `syncPackAssets` 发现本地主包时
      * 会把它的号读出来跟这里比, 不一致直接让构建失败(见 app/build.gradle.kts)。
      */
-    const val MAIN_PKG = "979820260926"
+    const val MAIN_PKG = "990000000028"
 
-    private const val PKG_PREFIX = "4348"
+    private const val PKG_PREFIX = "4349"
 
     class PackError(message: String) : Exception(message)
 
@@ -62,16 +62,9 @@ object ShellWriter {
 
     /** 读回某条槽(1 起)的路径与内容 —— 打包后的自检与测试用 */
     fun readEntry(out: ByteArray, index1: Int): Pair<String, ByteArray> {
-        val off = readU32(out, ShellBuilder.REC_OFF + index1 * 16 + 8)
-        val head = readU32(out, off)
-        val dlen = head and 0xFFFFFF
-        val plen = head ushr 24
-        val path = String(out, off + ShellBuilder.BLOB_HDR_LEN, plen, Charsets.US_ASCII)
-        val data = out.copyOfRange(
-            off + ShellBuilder.BLOB_HDR_LEN + plen,
-            off + ShellBuilder.BLOB_HDR_LEN + plen + dlen,
-        )
-        return path to data
+        val files = ShellBuilder.parse(out).files
+        require(index1 in 1..files.size)
+        return files[index1 - 1]
     }
 
     // ---- 小端读写 ----
